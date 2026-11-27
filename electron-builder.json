@@ -1,0 +1,50 @@
+{
+  "appId": "com.ultimateoffice.suite",
+  "productName": "Ultimate Office",
+  "copyright": "Copyright © 2026 Ultimate Office",
+  "compression": "store",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json",
+    "!node_modules/**/*"
+  ],
+  "win": {
+    "signAndEditExecutable": false,
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "artifactName": "Ultimate-Office-Setup-${version}-x64.${ext}",
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Ultimate Office",
+    "uninstallDisplayName": "Ultimate Office"
+  },
+  "portable": {
+    "artifactName": "Ultimate-Office-Portable-${version}-x64.${ext}"
+  },
+  "fileAssociations": [
+    { "ext": "docx", "name": "Word Document", "role": "Editor" },
+    { "ext": "odt", "name": "OpenDocument Text", "role": "Editor" },
+    { "ext": "xlsx", "name": "Excel Workbook", "role": "Editor" },
+    { "ext": "ods", "name": "OpenDocument Spreadsheet", "role": "Editor" },
+    { "ext": "pptx", "name": "PowerPoint Presentation", "role": "Editor" },
+    { "ext": "pdf", "name": "PDF Document", "role": "Editor" },
+    { "ext": "uobak", "name": "Ultimate Office Backup", "role": "Editor" }
+  ]
+}

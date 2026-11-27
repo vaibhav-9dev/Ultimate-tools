@@ -637,8 +637,11 @@ export const DiagramWorkspace: React.FC<{ doc: OfficeDocument; onChange: (d: Off
               onChange={(e) => updateDiagram({ nodes: data.nodes.map((n) => (n.id === selectedNode.id ? { ...n, label: e.target.value } : n)) })}
               className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800"
             />
-            <button onClick={() => setConnectFrom(selectedNode.id)} className="px-2.5 py-1.5 rounded bg-amber-100 text-amber-900">
-              {connectFrom === selectedNode.id ? 'Click target node...' : 'Connect From Selected'}
+            <button
+              onClick={() => setConnectFrom(connectFrom === selectedNode.id ? null : selectedNode.id)}
+              className="px-2.5 py-1.5 rounded bg-amber-100 text-amber-900"
+            >
+              {connectFrom === selectedNode.id ? 'Click target node (or Cancel)' : 'Connect From Selected'}
             </button>
             <button
               onClick={() => {
@@ -658,7 +661,17 @@ export const DiagramWorkspace: React.FC<{ doc: OfficeDocument; onChange: (d: Off
       </div>
 
       <div className="flex-1 overflow-auto p-4">
-        <svg ref={svgRef} viewBox="0 0 1100 620" className="w-full h-full min-h-[500px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
+        <svg
+          ref={svgRef}
+          viewBox="0 0 1100 620"
+          onMouseDown={(e) => {
+            if (e.target === svgRef.current) {
+              setSelectedId(null);
+              setConnectFrom(null);
+            }
+          }}
+          className="w-full h-full min-h-[500px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg select-none"
+        >
           <defs>
             <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 0 L 10 5 L 0 10 z" fill="#64748b" />
@@ -673,8 +686,17 @@ export const DiagramWorkspace: React.FC<{ doc: OfficeDocument; onChange: (d: Off
             const x2 = b.x + b.width / 2;
             const y2 = b.y + b.height / 2;
             return (
-              <g key={ed.id}>
-                <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#64748b" strokeWidth={2} markerEnd="url(#arrow)" />
+              <g
+                key={ed.id}
+                onClick={(ev) => {
+                  ev.stopPropagation();
+                  updateDiagram({ edges: data.edges.filter((x) => x.id !== ed.id) });
+                }}
+                className="cursor-pointer group"
+              >
+                <title>Click connector to remove edge</title>
+                <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={12} />
+                <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#64748b" strokeWidth={2} markerEnd="url(#arrow)" className="group-hover:stroke-rose-500" />
                 {ed.label && (
                   <text x={(x1 + x2) / 2} y={(y1 + y2) / 2 - 6} textAnchor="middle" className="fill-slate-500 text-[11px]">{ed.label}</text>
                 )}
@@ -686,19 +708,25 @@ export const DiagramWorkspace: React.FC<{ doc: OfficeDocument; onChange: (d: Off
               key={n.id}
               transform={`translate(${n.x}, ${n.y})`}
               onMouseDown={(e) => {
+                e.stopPropagation();
                 if (connectFrom && connectFrom !== n.id) {
                   updateDiagram({ edges: [...data.edges, { id: `e-${Date.now()}`, from: connectFrom, to: n.id }] });
                   setConnectFrom(null);
                   return;
                 }
                 setSelectedId(n.id);
+                const rect = svgRef.current?.getBoundingClientRect();
+                const scaleX = rect && rect.width > 0 ? 1100 / rect.width : 1;
+                const scaleY = rect && rect.height > 0 ? 620 / rect.height : 1;
                 const sx = e.clientX;
                 const sy = e.clientY;
                 const ox = n.x;
                 const oy = n.y;
                 const onMove = (m: MouseEvent) => {
+                  const nx = Math.max(0, Math.min(1100 - n.width, ox + (m.clientX - sx) * scaleX));
+                  const ny = Math.max(0, Math.min(620 - n.height, oy + (m.clientY - sy) * scaleY));
                   updateDiagram({
-                    nodes: data.nodes.map((x) => (x.id === n.id ? { ...x, x: ox + m.clientX - sx, y: oy + m.clientY - sy } : x)),
+                    nodes: data.nodes.map((x) => (x.id === n.id ? { ...x, x: nx, y: ny } : x)),
                   });
                 };
                 const onUp = () => {
@@ -718,7 +746,7 @@ export const DiagramWorkspace: React.FC<{ doc: OfficeDocument; onChange: (d: Off
                 stroke={selectedId === n.id ? '#0f172a' : 'none'}
                 strokeWidth={2.5}
               />
-              <text x={n.width / 2} y={n.height / 2 + 4} textAnchor="middle" fill="#ffffff" fontSize={13} fontWeight={600}>
+              <text x={n.width / 2} y={n.height / 2 + 4} textAnchor="middle" fill="#ffffff" fontSize={13} fontWeight={600} className="pointer-events-none select-none">
                 {n.label}
               </text>
             </g>
@@ -735,7 +763,16 @@ export const DiagramWorkspace: React.FC<{ doc: OfficeDocument; onChange: (d: Off
 export const PublisherWorkspace: React.FC<{ doc: OfficeDocument; onChange: (d: OfficeDocument) => void }> = ({ doc, onChange }) => {
   const data = doc.publisherData || { preset: 'flyer', background: '#ffffff', elements: [] };
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const selected = data.elements.find((e) => e.id === selectedId);
+
+  const updateElements = (updater: (els: typeof data.elements) => typeof data.elements) => {
+    onChange({
+      ...doc,
+      updatedAt: Date.now(),
+      publisherData: { ...data, elements: updater(data.elements) },
+    });
+  };
 
   const exportPublisherPdf = async () => {
     const pdf = await PDFDocument.create();
@@ -768,13 +805,16 @@ export const PublisherWorkspace: React.FC<{ doc: OfficeDocument; onChange: (d: O
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const pageWidth = data.preset === 'business-card' ? 420 : 620;
+  const pageHeight = data.preset === 'business-card' ? 240 : 820;
+
   return (
     <div className="flex flex-col h-full bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-xs">
         <Newspaper className="w-4 h-4 text-[var(--office-accent)]" />
         <select
           value={data.preset}
-          onChange={(e) => onChange({ ...doc, publisherData: { ...data, preset: e.target.value as typeof data.preset } })}
+          onChange={(e) => onChange({ ...doc, updatedAt: Date.now(), publisherData: { ...data, preset: e.target.value as typeof data.preset } })}
           className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
         >
           <option value="flyer">Flyer (A4)</option>
@@ -784,65 +824,168 @@ export const PublisherWorkspace: React.FC<{ doc: OfficeDocument; onChange: (d: O
           <option value="newsletter">Newsletter</option>
         </select>
         <button
-          onClick={() =>
-            onChange({
-              ...doc,
-              publisherData: {
-                ...data,
-                elements: [...data.elements, { id: `pub-${Date.now()}`, type: 'text', x: 48, y: 440, width: 520, height: 90, zIndex: data.elements.length + 1, text: 'New Publication Block', fontSize: 20, textColor: '#0f172a' }],
-              },
-            })
-          }
+          onClick={() => {
+            const id = `pub-${Date.now()}`;
+            updateElements((els) => [
+              ...els,
+              { id, type: 'text', x: 48, y: 120, width: 420, height: 90, zIndex: els.length + 1, text: 'Double-click to edit block', fontSize: 20, textColor: '#0f172a' },
+            ]);
+            setSelectedId(id);
+          }}
           className="px-2.5 py-1.5 rounded bg-slate-100 dark:bg-slate-800"
         >
           + Text Block
+        </button>
+        <button
+          onClick={() => {
+            const id = `pub-${Date.now()}`;
+            updateElements((els) => [
+              ...els,
+              { id, type: 'shape', x: 48, y: 240, width: 420, height: 110, zIndex: els.length + 1, text: 'Callout Banner', fontSize: 18, fontWeight: 'bold', fillColor: '#0f6cbd', textColor: '#ffffff' },
+            ]);
+            setSelectedId(id);
+          }}
+          className="px-2.5 py-1.5 rounded bg-slate-100 dark:bg-slate-800"
+        >
+          + Banner Box
         </button>
         <button onClick={exportPublisherPdf} className="ml-auto px-3 py-1.5 rounded bg-[var(--office-accent)] text-white font-medium">
           Export Print PDF
         </button>
       </div>
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        <div className="flex-1 overflow-auto p-6 flex justify-center">
-          <div className="relative bg-white text-slate-900 shadow-lg border border-slate-300" style={{ width: data.preset === 'business-card' ? 420 : 620, height: data.preset === 'business-card' ? 240 : 820, backgroundColor: data.background }}>
-            {data.elements.map((el) => (
-              <div
-                key={el.id}
-                onClick={() => setSelectedId(el.id)}
-                style={{
-                  position: 'absolute',
-                  left: el.x * 0.78,
-                  top: el.y * 0.78,
-                  width: el.width * 0.78,
-                  height: el.height * 0.78,
-                  backgroundColor: el.fillColor,
-                  color: el.textColor,
-                  fontSize: (el.fontSize || 18) * 0.85,
-                  fontWeight: el.fontWeight,
-                }}
-                className={`p-3 cursor-pointer whitespace-pre-wrap ${selectedId === el.id ? 'ring-2 ring-[var(--office-accent)]' : ''}`}
-              >
-                {el.text}
-              </div>
-            ))}
+        <div
+          onClick={() => {
+            setSelectedId(null);
+            setEditingId(null);
+          }}
+          className="flex-1 overflow-auto p-6 flex justify-center items-start"
+        >
+          <div
+            className="relative bg-white text-slate-900 shadow-lg border border-slate-300 shrink-0 overflow-hidden"
+            style={{ width: pageWidth, height: pageHeight, backgroundColor: data.background }}
+          >
+            {data.elements.map((el) => {
+              const isSel = selectedId === el.id;
+              const isEditing = editingId === el.id;
+              return (
+                <div
+                  key={el.id}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedId(el.id);
+                    setEditingId(el.id);
+                  }}
+                  onMouseDown={(e) => {
+                    if (isEditing) return;
+                    e.stopPropagation();
+                    setSelectedId(el.id);
+                    const sx = e.clientX;
+                    const sy = e.clientY;
+                    const ox = el.x;
+                    const oy = el.y;
+                    const onMove = (m: MouseEvent) => {
+                      const nx = Math.max(0, Math.min(pageWidth / 0.78 - el.width, ox + (m.clientX - sx) / 0.78));
+                      const ny = Math.max(0, Math.min(pageHeight / 0.78 - el.height, oy + (m.clientY - sy) / 0.78));
+                      updateElements((els) => els.map((x) => (x.id === el.id ? { ...x, x: Math.round(nx), y: Math.round(ny) } : x)));
+                    };
+                    const onUp = () => {
+                      window.removeEventListener('mousemove', onMove);
+                      window.removeEventListener('mouseup', onUp);
+                    };
+                    window.addEventListener('mousemove', onMove);
+                    window.addEventListener('mouseup', onUp);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    left: el.x * 0.78,
+                    top: el.y * 0.78,
+                    width: el.width * 0.78,
+                    height: el.height * 0.78,
+                    zIndex: el.zIndex,
+                    backgroundColor: el.fillColor,
+                    color: el.textColor,
+                    fontSize: (el.fontSize || 18) * 0.85,
+                    fontWeight: el.fontWeight,
+                  }}
+                  className={`p-3 whitespace-pre-wrap select-none ${isEditing ? 'cursor-text' : 'cursor-move'} ${isSel ? 'ring-2 ring-[var(--office-accent)]' : ''}`}
+                >
+                  {isEditing ? (
+                    <textarea
+                      autoFocus
+                      value={el.text || ''}
+                      onChange={(e) => updateElements((els) => els.map((x) => (x.id === el.id ? { ...x, text: e.target.value } : x)))}
+                      onBlur={() => setEditingId(null)}
+                      className="w-full h-full bg-transparent outline-none resize-none"
+                    />
+                  ) : (
+                    el.text
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
         {selected && (
-          <aside className="w-72 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3 text-xs">
-            <h4 className="font-semibold">Block Content</h4>
+          <aside className="w-72 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3 text-xs overflow-y-auto shrink-0">
+            <h4 className="font-semibold">Block Properties</h4>
             <textarea
               value={selected.text || ''}
-              onChange={(e) =>
-                onChange({
-                  ...doc,
-                  publisherData: {
-                    ...data,
-                    elements: data.elements.map((x) => (x.id === selected.id ? { ...x, text: e.target.value } : x)),
-                  },
-                })
-              }
+              onChange={(e) => updateElements((els) => els.map((x) => (x.id === selected.id ? { ...x, text: e.target.value } : x)))}
               rows={5}
               className="w-full p-2 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
             />
+            <div className="grid grid-cols-2 gap-2">
+              <label>
+                <span className="text-[11px] text-slate-500">Width</span>
+                <input
+                  type="number"
+                  min={60}
+                  value={Math.round(selected.width)}
+                  onChange={(e) => updateElements((els) => els.map((x) => (x.id === selected.id ? { ...x, width: Math.max(60, Number(e.target.value)) } : x)))}
+                  className="mt-0.5 w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 tabular-nums"
+                />
+              </label>
+              <label>
+                <span className="text-[11px] text-slate-500">Height</span>
+                <input
+                  type="number"
+                  min={40}
+                  value={Math.round(selected.height)}
+                  onChange={(e) => updateElements((els) => els.map((x) => (x.id === selected.id ? { ...x, height: Math.max(40, Number(e.target.value)) } : x)))}
+                  className="mt-0.5 w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 tabular-nums"
+                />
+              </label>
+            </div>
+            <label className="block">
+              <span className="text-[11px] text-slate-500">Font Size</span>
+              <input
+                type="number"
+                min={10}
+                max={72}
+                value={selected.fontSize || 18}
+                onChange={(e) => updateElements((els) => els.map((x) => (x.id === selected.id ? { ...x, fontSize: Number(e.target.value) } : x)))}
+                className="mt-0.5 w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 tabular-nums"
+              />
+            </label>
+            <div className="flex items-center justify-between">
+              <span>Text Color</span>
+              <input type="color" value={selected.textColor || '#0f172a'} onChange={(e) => updateElements((els) => els.map((x) => (x.id === selected.id ? { ...x, textColor: e.target.value } : x)))} />
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Fill Color</span>
+              <input type="color" value={selected.fillColor || '#ffffff'} onChange={(e) => updateElements((els) => els.map((x) => (x.id === selected.id ? { ...x, fillColor: e.target.value } : x)))} />
+            </div>
+            <button
+              onClick={() => {
+                updateElements((els) => els.filter((x) => x.id !== selected.id));
+                setSelectedId(null);
+              }}
+              className="w-full py-1.5 rounded bg-rose-50 dark:bg-rose-950/40 text-rose-600 font-medium"
+            >
+              Delete Block
+            </button>
           </aside>
         )}
       </div>

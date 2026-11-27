@@ -123,6 +123,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({ doc, onCha
   const [findQuery, setFindQuery] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const gridContainerRef = useRef<HTMLDivElement>(null);
 
   const evaluated = useMemo(() => evaluateWorkbook(data.sheets, data.namedRanges), [data.sheets, data.namedRanges]);
 
@@ -807,7 +808,65 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({ doc, onCha
       {/* Main Content Area: Grid + Charts + Optional Tool Drawer */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          <div className="flex-1 overflow-auto relative">
+          <div
+            ref={gridContainerRef}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (editingCell) return;
+              const activeEl = document.activeElement;
+              if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'SELECT') && activeEl !== gridContainerRef.current) {
+                return;
+              }
+              const maxR = activeSheet.rowCount - 1;
+              const maxC = activeSheet.colCount - 1;
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                e.preventDefault();
+                const dr = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+                const dc = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+                const base = e.shiftKey ? selEnd : selStart;
+                const nr = Math.max(0, Math.min(maxR, base.row + dr));
+                const nc = Math.max(0, Math.min(maxC, base.col + dc));
+                if (e.shiftKey) {
+                  setSelEnd({ row: nr, col: nc });
+                } else {
+                  setSelStart({ row: nr, col: nc });
+                  setSelEnd({ row: nr, col: nc });
+                }
+              } else if (e.key === 'Tab') {
+                e.preventDefault();
+                const nc = Math.max(0, Math.min(maxC, selStart.col + (e.shiftKey ? -1 : 1)));
+                setSelStart({ row: selStart.row, col: nc });
+                setSelEnd({ row: selStart.row, col: nc });
+              } else if (e.key === 'Enter' || e.key === 'F2') {
+                e.preventDefault();
+                setEditingCell(activeRef);
+                setEditDraft(activeCell?.raw || '');
+              } else if (e.key === 'Delete' || e.key === 'Backspace') {
+                e.preventDefault();
+                updateSheet((s) => {
+                  const nextCells = { ...s.cells };
+                  for (let r = selBounds.r1; r <= selBounds.r2; r++) {
+                    for (let c = selBounds.c1; c <= selBounds.c2; c++) {
+                      const ref = formatCellRef(r, c);
+                      const existing = nextCells[ref];
+                      if (!existing) continue;
+                      if (!existing.style && !existing.comment && !existing.validationList) {
+                        delete nextCells[ref];
+                      } else {
+                        nextCells[ref] = { ...existing, raw: '' };
+                      }
+                    }
+                  }
+                  return { ...s, cells: nextCells };
+                });
+              } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+                setEditingCell(activeRef);
+                setEditDraft(e.key);
+              }
+            }}
+            className="flex-1 overflow-auto relative outline-none"
+          >
             <table className="border-collapse table-fixed select-none text-xs">
               <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-800">
                 <tr>
@@ -888,6 +947,7 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({ doc, onCha
                                 setSelStart({ row: r, col: c });
                                 setSelEnd({ row: r, col: c });
                               }
+                              gridContainerRef.current?.focus({ preventScroll: true });
                             }}
                             onDoubleClick={() => {
                               setEditingCell(ref);
@@ -945,18 +1005,23 @@ export const SpreadsheetEditor: React.FC<SpreadsheetEditorProps> = ({ doc, onCha
                                   onChange={(e) => setEditDraft(e.target.value)}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
+                                      e.preventDefault();
                                       commitCellValue(ref, editDraft);
                                       setEditingCell(null);
                                       setSelStart({ row: Math.min(activeSheet.rowCount - 1, r + 1), col: c });
                                       setSelEnd({ row: Math.min(activeSheet.rowCount - 1, r + 1), col: c });
+                                      gridContainerRef.current?.focus({ preventScroll: true });
                                     } else if (e.key === 'Tab') {
                                       e.preventDefault();
                                       commitCellValue(ref, editDraft);
                                       setEditingCell(null);
                                       setSelStart({ row: r, col: Math.min(activeSheet.colCount - 1, c + 1) });
                                       setSelEnd({ row: r, col: Math.min(activeSheet.colCount - 1, c + 1) });
+                                      gridContainerRef.current?.focus({ preventScroll: true });
                                     } else if (e.key === 'Escape') {
+                                      e.preventDefault();
                                       setEditingCell(null);
+                                      gridContainerRef.current?.focus({ preventScroll: true });
                                     }
                                   }}
                                   onBlur={() => {

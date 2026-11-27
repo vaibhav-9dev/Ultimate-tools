@@ -83,9 +83,27 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ doc, onC
   const [slideshowMode, setSlideshowMode] = useState<'off' | 'fullscreen' | 'presenter'>('off');
   const [rehearsalSec, setRehearsalSec] = useState(0);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [canvasScale, setCanvasScale] = useState(0.85);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const canvasStageRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = canvasStageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const updateScale = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const sx = (rect.width - 36) / 960;
+      const sy = (rect.height - 36) / 540;
+      setCanvasScale(Math.max(0.35, Math.min(0.95, Math.min(sx, sy))));
+    };
+    updateScale();
+    const ro = new ResizeObserver(updateScale);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [viewMode, showLayers]);
 
   const activeSlide = data.slides[Math.min(activeSlideIdx, data.slides.length - 1)] || data.slides[0];
   const selectedEl = activeSlide?.elements.find((e) => e.id === selectedElId) || null;
@@ -232,6 +250,31 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ doc, onC
     window.addEventListener('mouseup', onUp);
   };
 
+  const startResize = (e: React.MouseEvent, el: SlideElement, scale: number) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origW = el.width;
+    const origH = el.height;
+
+    const onMove = (m: MouseEvent) => {
+      let nw = origW + (m.clientX - startX) / scale;
+      let nh = origH + (m.clientY - startY) / scale;
+      if (data.showGrid) {
+        nw = Math.round(nw / 16) * 16;
+        nh = Math.round(nh / 16) * 16;
+      }
+      updateElement(el.id, { width: Math.max(48, Math.min(960 - el.x, nw)), height: Math.max(32, Math.min(540 - el.y, nh)) });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
   const renderSlideElement = (el: SlideElement, interactive: boolean) => {
     const isSel = interactive && selectedElId === el.id;
     const isEditing = interactive && editingElId === el.id;
@@ -239,7 +282,7 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ doc, onC
     return (
       <div
         key={el.id}
-        onMouseDown={interactive ? (e) => startDrag(e, el, 0.85) : undefined}
+        onMouseDown={interactive ? (e) => startDrag(e, el, canvasScale) : undefined}
         onDoubleClick={
           interactive && (el.type === 'text' || el.type === 'shape' || el.type === 'action')
             ? (e) => {
@@ -335,6 +378,13 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ doc, onC
               {el.text}
             </div>
           ))}
+        {isSel && !isEditing && (
+          <div
+            onMouseDown={(e) => startResize(e, el, canvasScale)}
+            title="Drag to resize"
+            className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-sm bg-[var(--office-accent)] border-2 border-white shadow cursor-se-resize z-20"
+          />
+        )}
       </div>
     );
   };
@@ -774,17 +824,18 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ doc, onC
           {/* Center Slide Canvas + Speaker Notes */}
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
             <div
+              ref={canvasStageRef}
               onClick={() => {
                 setSelectedElId(null);
                 setEditingElId(null);
               }}
-              className="flex-1 overflow-auto flex items-center justify-center p-6"
+              className="flex-1 overflow-auto flex items-center justify-center p-4"
             >
               <div
                 className="relative shadow-lg border border-slate-300 dark:border-slate-700 overflow-hidden shrink-0"
                 style={{
-                  width: 960 * 0.85,
-                  height: 540 * 0.85,
+                  width: Math.round(960 * canvasScale),
+                  height: Math.round(540 * canvasScale),
                   background: activeSlide.backgroundGradient || activeSlide.background,
                   backgroundImage: data.showGrid
                     ? 'radial-gradient(rgba(148,163,184,0.35) 1px, transparent 1px)'
@@ -792,7 +843,7 @@ export const PresentationEditor: React.FC<PresentationEditorProps> = ({ doc, onC
                   backgroundSize: data.showGrid ? '16px 16px' : undefined,
                 }}
               >
-                <div className="origin-top-left relative" style={{ width: 960, height: 540, transform: 'scale(0.85)' }}>
+                <div className="origin-top-left relative" style={{ width: 960, height: 540, transform: `scale(${canvasScale})` }}>
                   {activeSlide.elements.map((el) => renderSlideElement(el, true))}
                 </div>
               </div>

@@ -103,10 +103,10 @@ export const WordEditor: React.FC<WordEditorProps> = ({ doc, onChange, onSaveSna
   const imgInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (editorRef.current && editorRef.current.innerHTML !== data.html) {
+    if (editorRef.current && document.activeElement !== editorRef.current && editorRef.current.innerHTML !== data.html) {
       editorRef.current.innerHTML = data.html;
     }
-  }, [doc.id]);
+  }, [doc.id, data.html]);
 
   const updateWord = (patch: Partial<WordDocData>, trackNote?: string) => {
     const nextWord = { ...data, ...patch };

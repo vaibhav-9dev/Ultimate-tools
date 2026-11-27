@@ -200,8 +200,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <p className="text-slate-500">Lock any local document from the Dashboard file menu using PBKDF2-SHA256 + AES-256-GCM directly in your browser&apos;s WebCrypto module.</p>
                 </div>
                 <div className="p-3.5 rounded border border-slate-200 dark:border-slate-800 space-y-1">
-                  <div className="font-semibold">Desktop Packaging Note</div>
-                  <p className="text-slate-500">This browser-native build runs 100% offline using IndexedDB, SheetJS, JSZip, and pdf-lib. For Windows x64 `.msi` / `.exe` distribution, wrap the built bundle in Tauri or Electron.</p>
+                  <div className="font-semibold">Windows x64 Installer (.exe)</div>
+                  <p className="text-slate-500">Export the project files and run <code>build-windows.bat</code> on Windows (or <code>npm run build:win</code> after installing Electron &amp; electron-builder) to generate both the NSIS Setup <code>.exe</code> installer (with Desktop/Start Menu shortcuts &amp; file associations) and a standalone Portable <code>.exe</code>.</p>
                 </div>
               </div>
             </div>

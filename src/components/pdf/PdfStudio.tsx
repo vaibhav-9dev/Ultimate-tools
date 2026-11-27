@@ -316,6 +316,16 @@ export const PdfStudio: React.FC<PdfStudioProps> = ({ doc, onChange }) => {
                     style={{ left: `${ann.x}%`, top: `${ann.y}%` }}
                     className="absolute z-10 group"
                   >
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        updatePdf({ annotations: data.annotations.filter((x) => x.id !== ann.id) });
+                      }}
+                      title="Remove annotation"
+                      className="hidden group-hover:flex absolute -top-2.5 -right-2.5 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] items-center justify-center shadow"
+                    >
+                      ×
+                    </button>
                     {ann.type === 'highlight' && (
                       <div className="w-36 h-5 bg-yellow-300/60 border border-yellow-500/40 rounded-sm" />
                     )}

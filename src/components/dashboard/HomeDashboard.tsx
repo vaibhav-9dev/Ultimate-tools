@@ -4,6 +4,7 @@ import {
   Calculator,
   Calendar,
   Database,
+  Download,
   FileCheck2,
   FileSpreadsheet,
   FileText,
@@ -102,7 +103,52 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const [filter, setFilter] = useState<FilterView>('all');
   const [query, setQuery] = useState('');
   const [selectedFolder, setSelectedFolder] = useState<string>('All');
+  const [installers, setInstallers] = useState<{ name: string; sizeBytes: number; sizeMb: string; kind: string }[]>([]);
+  const [dlProgress, setDlProgress] = useState<{ name: string; pct: number } | null>(null);
+  const [dlError, setDlError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    fetch('/api/installers')
+      .then((r) => (r.ok ? r.json() : { installers: [] }))
+      .then((d) => {
+        if (Array.isArray(d?.installers)) setInstallers(d.installers);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleDownloadInstaller = async (inst: { name: string; sizeBytes: number }) => {
+    setDlError(null);
+    setDlProgress({ name: inst.name, pct: 0 });
+    try {
+      const chunkSize = 8 * 1024 * 1024;
+      const parts: ArrayBuffer[] = [];
+      let offset = 0;
+      while (offset < inst.sizeBytes) {
+        const res = await fetch(
+          `/api/installers/chunk/${encodeURIComponent(inst.name)}?offset=${offset}&length=${chunkSize}`
+        );
+        if (!res.ok) throw new Error(`Download failed (${res.status})`);
+        const buf = await res.arrayBuffer();
+        parts.push(buf);
+        offset += buf.byteLength;
+        setDlProgress({ name: inst.name, pct: Math.min(100, Math.round((offset / inst.sizeBytes) * 100)) });
+      }
+      const blob = new Blob(parts, { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = inst.name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      setDlError(err instanceof Error ? err.message : 'Download failed');
+    } finally {
+      setDlProgress(null);
+    }
+  };
 
   const activeDocs = useMemo(() => docs.filter((d) => !d.deletedAt), [docs]);
   const trashedDocs = useMemo(() => docs.filter((d) => Boolean(d.deletedAt)), [docs]);
@@ -166,6 +212,38 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             </button>
           </div>
         </div>
+
+        {installers.length > 0 && (
+          <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold">Windows x64 Desktop Executable Ready</div>
+              <div className="text-[11px] text-slate-500">
+                {dlProgress
+                  ? `Downloading ${dlProgress.name}... ${dlProgress.pct}%`
+                  : dlError
+                  ? `Error: ${dlError}`
+                  : 'Download and run directly on any Windows 10 or Windows 11 laptop (100% offline).'}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {installers.map((inst) => (
+                <button
+                  key={inst.name}
+                  disabled={Boolean(dlProgress)}
+                  onClick={() => handleDownloadInstaller(inst)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--office-accent)] text-white text-xs font-medium whitespace-nowrap hover:opacity-95 disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>
+                    {dlProgress?.name === inst.name
+                      ? `Downloading ${dlProgress.pct}%...`
+                      : `Download ${inst.kind} (${inst.sizeMb} MB)`}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Create New Suite Apps Strip */}
         <section className="space-y-2.5">
