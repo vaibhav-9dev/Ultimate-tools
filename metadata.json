@@ -1,0 +1,6 @@
+{
+  "name": "Ultimate Office",
+  "description": "Offline-first desktop productivity suite with Word, Excel, PowerPoint, PDF Studio, Notes, Diagrams, Database, Calendar, Math, and Local Assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
