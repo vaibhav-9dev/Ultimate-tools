@@ -95,6 +95,23 @@ export async function splitPdfRange(base64Pdf: string, startPage1: number, endPa
   return out.save();
 }
 
+function hexToRgbTuple(hex?: string, fallback: [number, number, number] = [0.06, 0.24, 0.56]) {
+  if (!hex || !hex.startsWith('#') || (hex.length !== 7 && hex.length !== 4)) {
+    return rgb(fallback[0], fallback[1], fallback[2]);
+  }
+  const clean =
+    hex.length === 4
+      ? hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3]
+      : hex.slice(1);
+  const r = parseInt(clean.slice(0, 2), 16) / 255;
+  const g = parseInt(clean.slice(2, 4), 16) / 255;
+  const b = parseInt(clean.slice(4, 6), 16) / 255;
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return rgb(fallback[0], fallback[1], fallback[2]);
+  }
+  return rgb(r, g, b);
+}
+
 export async function exportAnnotatedPdf(docData: PdfDocData, pageOrder?: number[]): Promise<Uint8Array> {
   let pdf: PDFDocument;
   if (docData.base64Pdf) {
@@ -117,9 +134,10 @@ export async function exportAnnotatedPdf(docData: PdfDocData, pageOrder?: number
   const pages = pdf.getPages();
 
   for (let idx = 0; idx < pages.length; idx++) {
+    const origIdx = pageOrder && pageOrder.length ? pageOrder[idx] : idx;
     const page = pages[idx];
     const { width, height } = page.getSize();
-    const rot = docData.rotations[idx] || 0;
+    const rot = docData.rotations[origIdx] || 0;
     if (rot) page.setRotation(degrees((page.getRotation().angle + rot) % 360));
 
     if (docData.watermarkText) {
@@ -133,39 +151,59 @@ export async function exportAnnotatedPdf(docData: PdfDocData, pageOrder?: number
       });
     }
 
-    const pageAnns: PdfAnnotation[] = docData.annotations.filter((a) => a.pageIndex === idx);
+    const pageAnns: PdfAnnotation[] = docData.annotations.filter((a) => a.pageIndex === origIdx);
     for (const ann of pageAnns) {
       const px = (ann.x / 100) * width;
       const py = height - (ann.y / 100) * height;
       if (ann.type === 'highlight') {
+        const w = ((ann.width || 24) / 100) * width;
+        const h = ((ann.height || 2.8) / 100) * height;
         page.drawRectangle({
           x: px,
-          y: py - 16,
-          width: ((ann.width || 24) / 100) * width,
-          height: 18,
-          color: rgb(1, 0.94, 0.45),
-          opacity: 0.45,
+          y: py - h,
+          width: w,
+          height: h,
+          color: hexToRgbTuple(ann.color, [1, 0.92, 0.35]),
+          opacity: 0.42,
         });
+      } else if (ann.type === 'draw' && ann.points && ann.points.length > 1) {
+        const strokeColor = hexToRgbTuple(ann.color, [0.85, 0.12, 0.15]);
+        for (let i = 1; i < ann.points.length; i++) {
+          const p1 = ann.points[i - 1];
+          const p2 = ann.points[i];
+          page.drawLine({
+            start: { x: (p1.x / 100) * width, y: height - (p1.y / 100) * height },
+            end: { x: (p2.x / 100) * width, y: height - (p2.y / 100) * height },
+            thickness: 2,
+            color: strokeColor,
+          });
+        }
       } else if (ann.type === 'text' || ann.type === 'note') {
+        const sz = ann.fontSize || 12;
         page.drawText((ann.text || 'Note').replace(/[^\x20-\x7E]/g, ''), {
           x: px,
-          y: py,
-          size: 11,
+          y: py - sz,
+          size: sz,
           font,
-          color: ann.type === 'note' ? rgb(0.75, 0.22, 0.12) : rgb(0.06, 0.24, 0.56),
+          color:
+            ann.type === 'note'
+              ? rgb(0.75, 0.22, 0.12)
+              : hexToRgbTuple(ann.color, [0.06, 0.24, 0.56]),
         });
       } else if (ann.type === 'signature' && ann.dataUrl) {
         try {
           const pngBytes = await fetch(ann.dataUrl).then((r) => r.arrayBuffer());
           const pngImg = await pdf.embedPng(pngBytes);
+          const sw = ((ann.width || 24) / 100) * width;
+          const sh = ((ann.height || 7) / 100) * height;
           page.drawImage(pngImg, {
             x: px,
-            y: py - 44,
-            width: 150,
-            height: 52,
+            y: py - sh,
+            width: sw,
+            height: sh,
           });
         } catch {
-          page.drawText('[Signed]', { x: px, y: py, size: 11, font, color: rgb(0.05, 0.3, 0.6) });
+          page.drawText('[Signed]', { x: px, y: py - 12, size: 11, font, color: rgb(0.05, 0.3, 0.6) });
         }
       }
     }

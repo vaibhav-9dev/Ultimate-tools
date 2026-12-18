@@ -272,14 +272,16 @@ export interface PresentationData {
 export interface PdfAnnotation {
   id: string;
   pageIndex: number;
-  type: 'highlight' | 'note' | 'text' | 'signature';
+  type: 'highlight' | 'note' | 'text' | 'signature' | 'draw';
   x: number; // percentage 0..100
   y: number; // percentage 0..100
-  width?: number;
-  height?: number;
+  width?: number; // percentage 0..100
+  height?: number; // percentage 0..100
   text?: string;
+  fontSize?: number;
   color?: string;
   dataUrl?: string; // for signature
+  points?: { x: number; y: number }[]; // percentage 0..100 for freehand draw
 }
 
 export interface PdfDocData {
