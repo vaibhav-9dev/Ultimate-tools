@@ -11,6 +11,17 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
+  // Serve Google AdSense ads.txt directly as plain text
+  app.get('/ads.txt', (_req, res) => {
+    const adsTxtPath = path.resolve(__dirname, 'public', 'ads.txt');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    if (fs.existsSync(adsTxtPath)) {
+      res.sendFile(adsTxtPath);
+      return;
+    }
+    res.send('google.com, pub-4533899377098807, DIRECT, f08c47fec0942fa0\n');
+  });
+
   // List available generated Windows .exe installers
   app.get('/api/installers', (_req, res) => {
     try {
