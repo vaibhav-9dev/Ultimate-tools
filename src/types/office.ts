@@ -284,6 +284,22 @@ export interface PdfAnnotation {
   points?: { x: number; y: number }[]; // percentage 0..100 for freehand draw
 }
 
+export interface PdfPageNumberOptions {
+  enabled: boolean;
+  position: 'bottom-center' | 'bottom-right' | 'bottom-left' | 'top-right';
+  format: 'number' | 'page-x' | 'x-of-n';
+  startNumber: number;
+  fontSize: number;
+}
+
+export interface PdfWatermarkOptions {
+  text: string;
+  opacity: number; // 0.05..0.6
+  fontSize: number;
+  color: string;
+  angle: number; // degrees
+}
+
 export interface PdfDocData {
   fileName: string;
   base64Pdf?: string; // Optional real PDF bytes stored as base64
@@ -292,6 +308,8 @@ export interface PdfDocData {
   rotations: Record<number, number>;
   annotations: PdfAnnotation[];
   watermarkText?: string;
+  watermarkOptions?: PdfWatermarkOptions;
+  pageNumbers?: PdfPageNumberOptions;
 }
 
 export interface NotePage {

@@ -44,6 +44,7 @@ import {
   importWordFile,
 } from '../../engines/officeInterop';
 import { runOfflineSpellAndGrammarCheck } from '../../engines/offlineAiEngine';
+import { convertPdfToWordHtml, uint8ToBase64 } from '../../engines/pdfEngine';
 
 interface WordEditorProps {
   doc: OfficeDocument;
@@ -100,6 +101,7 @@ export const WordEditor: React.FC<WordEditorProps> = ({ doc, onChange, onSaveSna
 
   const editorRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pdfInputRef = useRef<HTMLInputElement>(null);
   const imgInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -173,6 +175,13 @@ export const WordEditor: React.FC<WordEditorProps> = ({ doc, onChange, onSaveSna
     }));
   }, [data.html]);
 
+  const pageCount = useMemo(() => {
+    const matches = (data.html || '').match(/data-word-page-break|— Page Break —/g);
+    if (matches && matches.length > 0) return matches.length + 1;
+    const estByWords = Math.max(1, Math.ceil(stats.wordCount / 380));
+    return estByWords;
+  }, [data.html, stats.wordCount]);
+
   const pageDims = useMemo(() => {
     const base =
       data.pageSize === 'Custom'
@@ -233,15 +242,33 @@ export const WordEditor: React.FC<WordEditorProps> = ({ doc, onChange, onSaveSna
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const res = await importWordFile(file);
-      if (editorRef.current && res.data.html) editorRef.current.innerHTML = res.data.html;
-      onChange({
-        ...doc,
-        title: res.title || doc.title,
-        updatedAt: Date.now(),
-        wordData: { ...data, ...res.data },
-      });
-      setStatusMsg(res.warnings[0] || `Imported ${file.name}`);
+      const ext = file.name.split('.').pop()?.toLowerCase() || '';
+      if (ext === 'pdf') {
+        setStatusMsg(`Reflowing ${file.name} into editable Word text...`);
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const b64 = uint8ToBase64(bytes);
+        const res = await convertPdfToWordHtml(b64, { includePageBreaks: true });
+        if (editorRef.current) editorRef.current.innerHTML = res.html;
+        onChange({
+          ...doc,
+          title: file.name.replace(/\.pdf$/i, '') || doc.title,
+          updatedAt: Date.now(),
+          wordData: { ...data, ...res.wordData },
+        });
+        setStatusMsg(
+          `Converted PDF (${res.pageCount} page${res.pageCount === 1 ? '' : 's'}) into editable Word text. Export as DOCX or PDF when ready.`
+        );
+      } else {
+        const res = await importWordFile(file);
+        if (editorRef.current && res.data.html) editorRef.current.innerHTML = res.data.html;
+        onChange({
+          ...doc,
+          title: res.title || doc.title,
+          updatedAt: Date.now(),
+          wordData: { ...data, ...res.data },
+        });
+        setStatusMsg(res.warnings[0] || `Imported ${file.name}`);
+      }
     } catch (err) {
       setStatusMsg(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -284,7 +311,8 @@ export const WordEditor: React.FC<WordEditorProps> = ({ doc, onChange, onSaveSna
 
   return (
     <div className="flex flex-col h-full bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      <input ref={fileInputRef} type="file" accept=".docx,.odt,.rtf,.txt" className="hidden" onChange={handleImportFile} />
+      <input ref={fileInputRef} type="file" accept=".docx,.odt,.rtf,.txt,.pdf" className="hidden" onChange={handleImportFile} />
+      <input ref={pdfInputRef} type="file" accept=".pdf,application/pdf" className="hidden" onChange={handleImportFile} />
       <input ref={imgInputRef} type="file" accept="image/*" className="hidden" onChange={handleInsertImage} />
 
       {/* Ribbon Tabs */}
@@ -318,8 +346,11 @@ export const WordEditor: React.FC<WordEditorProps> = ({ doc, onChange, onSaveSna
           <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 min-h-[44px]">
             {tab === 'File' && (
               <>
+                <button onClick={() => pdfInputRef.current?.click()} className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-rose-600 hover:bg-rose-700 text-white whitespace-nowrap">
+                  <FileText className="w-3.5 h-3.5" /> Open PDF to Edit
+                </button>
                 <button onClick={() => fileInputRef.current?.click()} className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap">
-                  <Upload className="w-3.5 h-3.5" /> Import DOCX / ODT / RTF / TXT
+                  <Upload className="w-3.5 h-3.5" /> Import DOCX / ODT / RTF / TXT / PDF
                 </button>
                 <button onClick={() => exportWordDocx(doc.title, data)} className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded bg-[var(--office-accent)] text-white whitespace-nowrap">
                   <Download className="w-3.5 h-3.5" /> Export DOCX
@@ -467,7 +498,7 @@ export const WordEditor: React.FC<WordEditorProps> = ({ doc, onChange, onSaveSna
                 <button
                   onClick={() =>
                     insertHtmlAtCursor(
-                      '<div style="border-top:2px dashed #94a3b8;margin:20px 0;text-align:center;font-size:10px;color:#64748b;">— Page Break —</div>'
+                      `<div data-word-page-break="true">Page ${pageCount + 1}</div><p><br/></p>`
                     )
                   }
                   className="px-2.5 py-1.5 text-xs rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
@@ -845,76 +876,86 @@ export const WordEditor: React.FC<WordEditorProps> = ({ doc, onChange, onSaveSna
         )}
 
         {/* Document Canvas */}
-        <div className="flex-1 overflow-auto p-6 flex flex-col items-center">
-          {!printPreview && showRuler && (
-            <div
-              className="no-print mb-2 h-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between px-2 text-[9px] text-slate-400 font-mono-tabular select-none"
-              style={{ width: Math.round(pageDims.wPx * (data.zoom / 100)) }}
-            >
-              {Array.from({ length: 11 }, (_, i) => (
-                <span key={i}>{i * 2}cm</span>
-              ))}
-            </div>
-          )}
-
-          {/* Simulated Physical Page */}
-          <div
-            className="relative shadow-md border border-slate-300 dark:border-slate-700 transition-transform origin-top"
-            style={{
-              width: pageDims.wPx,
-              minHeight: pageDims.hPx,
-              backgroundColor: data.pageBgColor,
-              color: '#0f172a',
-              transform: `scale(${data.zoom / 100})`,
-              paddingTop: `${data.marginsMm.top * 3.78}px`,
-              paddingRight: `${data.marginsMm.right * 3.78}px`,
-              paddingBottom: `${data.marginsMm.bottom * 3.78}px`,
-              paddingLeft: `${data.marginsMm.left * 3.78}px`,
-            }}
-          >
-            {data.watermarkText && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
-                <span className="text-6xl font-bold tracking-widest text-slate-200 -rotate-35 select-none uppercase">
-                  {data.watermarkText}
-                </span>
-              </div>
-            )}
-
-            {data.headerText && (
-              <div className="absolute top-4 left-12 right-12 text-xs text-slate-400 border-b border-slate-200 pb-1">
-                {data.headerText}
-              </div>
-            )}
-
-            <div
-              ref={editorRef}
-              contentEditable={!data.protectedReadOnly}
-              suppressContentEditableWarning
-              onInput={() => syncHtmlFromDom('Text edited')}
-              className="relative z-10 outline-none min-h-[760px] prose prose-slate max-w-none [&_h1]:text-3xl [&_h1]:font-bold [&_h1]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:mt-5 [&_h2]:mb-2 [&_h3]:text-lg [&_h3]:font-semibold [&_p]:mb-2.5 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6"
-              style={{
-                lineHeight: data.lineSpacing,
-                columnCount: data.columns,
-                columnGap: '28px',
-              }}
-            />
-
-            {data.footnotes.length > 0 && (
-              <div className="mt-8 pt-3 border-t border-slate-300 text-xs text-slate-600 space-y-1">
-                {data.footnotes.map((fn) => (
-                  <div key={fn.id}>
-                    <strong>{fn.marker}</strong> {fn.text}
-                  </div>
+        <div className="flex-1 overflow-auto p-6 pb-16">
+          <div className="mx-auto flex flex-col items-center w-fit min-w-full">
+            {!printPreview && showRuler && (
+              <div
+                className="no-print mb-2 h-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-between px-2 text-[9px] text-slate-400 font-mono-tabular select-none shrink-0"
+                style={{ width: Math.round(pageDims.wPx * (data.zoom / 100)) }}
+              >
+                {Array.from({ length: 11 }, (_, i) => (
+                  <span key={i}>{i * 2}cm</span>
                 ))}
               </div>
             )}
 
-            {(data.footerText || data.showPageNumbers) && (
-              <div className="absolute bottom-4 left-12 right-12 flex items-center justify-between text-xs text-slate-400 border-t border-slate-200 pt-1">
-                <span>{data.footerText}</span>
-                {data.showPageNumbers && <span className="tabular-nums">Page 1</span>}
-              </div>
-            )}
+            {/* Simulated Multi-Page Document Sheet (never shrinks below content height) */}
+            <div
+              className="word-paper-canvas relative shrink-0 flex flex-col shadow-md border border-slate-300 dark:border-slate-700 origin-top"
+              style={
+                {
+                  width: pageDims.wPx,
+                  minHeight: pageDims.hPx,
+                  backgroundColor: data.pageBgColor || '#ffffff',
+                  color: '#0f172a',
+                  zoom: data.zoom / 100,
+                  paddingTop: `${data.marginsMm.top * 3.78}px`,
+                  paddingRight: `${data.marginsMm.right * 3.78}px`,
+                  paddingBottom: `${data.marginsMm.bottom * 3.78}px`,
+                  paddingLeft: `${data.marginsMm.left * 3.78}px`,
+                  '--word-pad-x': `${data.marginsMm.left * 3.78}px`,
+                } as React.CSSProperties
+              }
+            >
+              {data.watermarkText && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+                  <span className="text-6xl font-bold tracking-widest text-slate-200 -rotate-35 select-none uppercase">
+                    {data.watermarkText}
+                  </span>
+                </div>
+              )}
+
+              {data.headerText && (
+                <div className="relative z-10 mb-5 text-xs text-slate-400 border-b border-slate-200 pb-1.5 shrink-0">
+                  {data.headerText}
+                </div>
+              )}
+
+              <div
+                ref={editorRef}
+                contentEditable={!data.protectedReadOnly}
+                suppressContentEditableWarning
+                onInput={() => syncHtmlFromDom('Text edited')}
+                className="relative z-10 flex-1 outline-none min-h-[760px] text-slate-900 break-words [&_h1]:text-3xl [&_h1]:font-bold [&_h1]:text-slate-900 [&_h1]:mb-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:text-slate-900 [&_h2]:mt-5 [&_h2]:mb-2 [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:text-slate-900 [&_p]:mb-2.5 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_table]:w-full [&_table]:border-collapse [&_table]:my-3 [&_table]:text-slate-900 [&_th]:text-slate-900 [&_td]:text-slate-900 [&_pre]:bg-slate-50 [&_pre]:p-2 [&_pre]:rounded [&_code]:text-slate-900"
+                style={{
+                  lineHeight: data.lineSpacing,
+                  columnCount: data.columns,
+                  columnGap: '28px',
+                  backgroundColor: 'transparent',
+                }}
+              />
+
+              {data.footnotes.length > 0 && (
+                <div className="relative z-10 mt-8 pt-3 border-t border-slate-300 text-xs text-slate-600 space-y-1 shrink-0">
+                  {data.footnotes.map((fn) => (
+                    <div key={fn.id}>
+                      <strong>{fn.marker}</strong> {fn.text}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {(data.footerText || data.showPageNumbers) && (
+                <div className="relative z-10 mt-auto pt-4 flex items-center justify-between text-xs text-slate-400 border-t border-slate-200 shrink-0">
+                  <span>{data.footerText}</span>
+                  {data.showPageNumbers && (
+                    <span className="tabular-nums">
+                      {pageCount === 1 ? 'Page 1' : `${pageCount} pages`}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -922,6 +963,7 @@ export const WordEditor: React.FC<WordEditorProps> = ({ doc, onChange, onSaveSna
       {/* Bottom Status Bar */}
       <footer className="no-print flex items-center justify-between px-4 py-1 text-[11px] bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 text-slate-500 tabular-nums">
         <div className="flex items-center gap-4">
+          <span>Pages: {pageCount}</span>
           <span>Words: {stats.wordCount.toLocaleString()}</span>
           <span>Characters: {stats.charCount.toLocaleString()}</span>
           <span>Reading time: ~{stats.readingTimeMin} min</span>

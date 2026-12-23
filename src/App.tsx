@@ -23,6 +23,7 @@ import type {
   CalendarTask,
   OfficeDocument,
   SuiteSettings,
+  WordDocData,
 } from './types/office';
 import {
   createBlankDocument,
@@ -43,7 +44,7 @@ import {
   seedInitialWorkspaceIfEmpty,
 } from './storage/localDb';
 import { importPresentationFile, importSpreadsheetFile, importWordFile } from './engines/officeInterop';
-import { loadPdfFromFile } from './engines/pdfEngine';
+import { convertPdfToWordHtml, loadPdfFromFile, uint8ToBase64 } from './engines/pdfEngine';
 import { HomeDashboard, KindIcon } from './components/dashboard/HomeDashboard';
 import { WordEditor } from './components/word/WordEditor';
 import { SpreadsheetEditor } from './components/excel/SpreadsheetEditor';
@@ -78,6 +79,8 @@ export default function App() {
   const [modalTab, setModalTab] = useState<'settings' | 'help' | 'qa' | null>(null);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [pendingPdfFile, setPendingPdfFile] = useState<File | null>(null);
+  const [pdfChoiceBusy, setPdfChoiceBusy] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -175,8 +178,53 @@ export default function App() {
     showToast(`Saved "${snap.label}" locally.`);
   };
 
+  const handleOpenPdfInWord = async (title: string, wordData: Partial<WordDocData>, sourcePageCount: number) => {
+    const cleanTitle = title.replace(/\.pdf$/i, '') || 'PDF Document';
+    const created = createBlankDocument('word', cleanTitle);
+    created.wordData = { ...created.wordData!, ...wordData };
+    await saveDocument(created);
+    setDocs((prev) => [created, ...prev]);
+    const tabId = `doc-${created.id}`;
+    setOpenTabs((prev) => [...prev, { kind: 'doc', id: tabId, docId: created.id }]);
+    setActiveTabId(tabId);
+    showToast(`Opened "${cleanTitle}" (${sourcePageCount} page${sourcePageCount === 1 ? '' : 's'}) in Ultimate Word for editing.`);
+  };
+
+  const handleConfirmPendingPdf = async (mode: 'word' | 'pdf') => {
+    const file = pendingPdfFile;
+    if (!file) return;
+    setPdfChoiceBusy(true);
+    try {
+      if (mode === 'word') {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const b64 = uint8ToBase64(bytes);
+        const res = await convertPdfToWordHtml(b64, { includePageBreaks: true });
+        await handleOpenPdfInWord(file.name, res.wordData, res.pageCount);
+      } else {
+        const pdfData = await loadPdfFromFile(file);
+        const created = createBlankDocument('pdf', file.name.replace(/\.pdf$/i, ''));
+        created.pdfData = pdfData;
+        await saveDocument(created);
+        setDocs((prev) => [created, ...prev]);
+        const tabId = `doc-${created.id}`;
+        setOpenTabs((prev) => [...prev, { kind: 'doc', id: tabId, docId: created.id }]);
+        setActiveTabId(tabId);
+        showToast(`Opened ${file.name} in PDF Studio.`);
+      }
+      setPendingPdfFile(null);
+    } catch (err) {
+      showToast(`Failed to open PDF: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPdfChoiceBusy(false);
+    }
+  };
+
   const handleImportExternalFile = async (file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    if (ext === 'pdf') {
+      setPendingPdfFile(file);
+      return;
+    }
     try {
       let created: OfficeDocument;
       if (['docx', 'odt', 'rtf', 'txt'].includes(ext)) {
@@ -191,10 +239,6 @@ export default function App() {
         const res = await importPresentationFile(file);
         created = createBlankDocument('powerpoint', res.title);
         created.pptData = res.data;
-      } else if (ext === 'pdf') {
-        const pdfData = await loadPdfFromFile(file);
-        created = createBlankDocument('pdf', file.name.replace(/\.pdf$/i, ''));
-        created.pdfData = pdfData;
       } else {
         showToast(`Unsupported file format: .${ext}`);
         return;
@@ -486,7 +530,9 @@ export default function App() {
           )}
           {activeDoc?.kind === 'excel' && <SpreadsheetEditor doc={activeDoc} onChange={handleUpdateDoc} />}
           {activeDoc?.kind === 'powerpoint' && <PresentationEditor doc={activeDoc} onChange={handleUpdateDoc} />}
-          {activeDoc?.kind === 'pdf' && <PdfStudio doc={activeDoc} onChange={handleUpdateDoc} />}
+          {activeDoc?.kind === 'pdf' && (
+            <PdfStudio doc={activeDoc} onChange={handleUpdateDoc} onOpenInWord={handleOpenPdfInWord} />
+          )}
           {activeDoc?.kind === 'notes' && <NotesWorkspace doc={activeDoc} onChange={handleUpdateDoc} />}
           {activeDoc?.kind === 'forms' && <FormsWorkspace doc={activeDoc} onChange={handleUpdateDoc} />}
           {activeDoc?.kind === 'database' && <DatabaseWorkspace doc={activeDoc} onChange={handleUpdateDoc} />}
@@ -515,6 +561,77 @@ export default function App() {
           onRefreshDocs={refreshAll}
           onClose={() => setModalTab(null)}
         />
+      )}
+
+      {/* Word-style PDF Open Choice Modal */}
+      {pendingPdfFile && (
+        <div className="fixed inset-0 z-50 bg-slate-950/55 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Open PDF Document</h3>
+                <p className="text-xs text-slate-500 truncate mt-0.5">{pendingPdfFile.name}</p>
+              </div>
+              <button
+                onClick={() => !pdfChoiceBusy && setPendingPdfFile(null)}
+                className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Choose how to open this PDF locally on your device. Nothing is uploaded.
+              </p>
+
+              <button
+                disabled={pdfChoiceBusy}
+                onClick={() => handleConfirmPendingPdf('word')}
+                className="w-full text-left p-3.5 rounded-lg border-2 border-[var(--office-accent)] bg-sky-50/70 dark:bg-sky-950/40 hover:bg-sky-50 dark:hover:bg-sky-950/70 transition-colors disabled:opacity-60"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-[var(--office-accent)]" />
+                    Edit in Word
+                  </span>
+                  <span className="text-[11px] font-medium text-[var(--office-accent)]">Recommended</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  Reflow headings, paragraphs, bold/italic text, lists, and tables into an editable Word document you can export as DOCX or PDF.
+                </p>
+              </button>
+
+              <button
+                disabled={pdfChoiceBusy}
+                onClick={() => handleConfirmPendingPdf('pdf')}
+                className="w-full text-left p-3.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors disabled:opacity-60"
+              >
+                <div className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Plus className="w-4 h-4 text-rose-600" />
+                  Open in PDF Studio
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  Preserve exact visual layout to annotate, sign, organize pages, merge, split, compress, watermark, or convert.
+                </p>
+              </button>
+
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-xs text-slate-500">
+                  {pdfChoiceBusy ? 'Processing PDF locally...' : ''}
+                </span>
+                <button
+                  disabled={pdfChoiceBusy}
+                  onClick={() => setPendingPdfFile(null)}
+                  className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Subtle Toast Notification */}
